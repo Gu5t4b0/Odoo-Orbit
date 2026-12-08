@@ -1,0 +1,8 @@
+P01 OK | credenciales válidas: HTTP 200; sesión y vistas de Gerente
+P02 OK | contraseña incorrecta: HTTP 401 y mensaje nuevo
+P03 OK | cuenta inactiva o inexistente: HTTP 401 con el mismo mensaje
+P04 OK | Inventario: únicamente Inicio e Inventario
+P05 OK | cierre de sesión: HTTP 401 al consultar sesión
+P06 OK | entrada SQL maliciosa rechazada: HTTP 401
+P07 OK | datos vacíos o incompletos: HTTP 401
+Resultado: 7 de 7 pruebas satisfactorias.
