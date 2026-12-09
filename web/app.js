@@ -7,19 +7,8 @@ const roles = ['Administrador', 'Gerente', 'Ventas', 'Inventario'];
 
 let role = '', permittedViews = [], screen = 'Inicio', stale = false, noData = false, current = null, syncMode = 'Manual', syncResult = 'Correcto', syncMsg = '', autoTimer = null, updated = '29/11/2026 17:40', sortDir = 1, sortCol = 0, filtered = [], users = roles.map((r, i) => ({ user: ['admin', 'gerente', 'ventas', 'inventario'][i], name: r + ' demo', role: r, active: true }));
 
-const sales = [
-    ['2026-11-02', 'Café', 'Alimentos', 'Cliente Norte', 12000],
-    ['2026-11-08', 'Taza', 'Accesorios', 'Cliente Centro', 8400],
-    ['2026-11-13', 'Café', 'Alimentos', 'Cliente Sur', 15600],
-    ['2026-11-20', 'Termo', 'Accesorios', 'Cliente Norte', 22000],
-    ['2026-11-25', 'Taza', 'Accesorios', 'Cliente Sur', 10000],
-    ['2026-11-28', 'Termo', 'Accesorios', 'Cliente Centro', 18000]
-], stock = [
-    ['Café', 'Alimentos', 48, 20],
-    ['Taza', 'Accesorios', 8, 15],
-    ['Termo', 'Accesorios', 5, 10],
-    ['Prensa', 'Accesorios', 12, null]
-], customers = ['Cliente Norte', 'Cliente Centro', 'Cliente Sur'];
+// El servidor entrega estos datos después de iniciar sesión, según el rol
+let sales = [], stock = [], customers = [];
 
 const app = document.querySelector('#app'), modal = document.querySelector('#modal');
 
@@ -48,6 +37,9 @@ function login(message = '') {
     role = '';
     permittedViews = [];
     current = null;
+    sales = [];
+    stock = [];
+    customers = [];
     app.innerHTML = `<div class="login"><div class="logo">◉ Odoo Orbit</div><p class="muted">Dashboard ejecutivo · Actividad 06</p><h1>Iniciar sesión</h1><p>Ingresa tu cuenta registrada en Odoo Orbit.</p><form onsubmit="event.preventDefault();signIn()"><label>Usuario<input id="u" autocomplete="username" required></label><label>Contraseña<input id="p" type="password" autocomplete="current-password" required></label><button class="primary" style="width:100%">Iniciar sesión</button><button type="button" style="width:100%;margin-top:8px" onclick="cancelLogin()">Cancelar</button><p id="notice">${esc(message)}</p></form><small>Autenticación local. Las demás pantallas conservan datos de prototipo.</small></div>`;
 }
 
@@ -68,15 +60,19 @@ async function signIn() {
             notice.textContent = data.error;
             return;
         }
-        openSession(data);
+        await openSession(data);
     }
     catch (e) {
         notice.textContent = 'No hay conexión con el servidor.';
     }
 }
 
-// Aplica el rol y las vistas que autorizó el servidor
-function openSession(data) {
+// Pide los datos del rol y abre la primera vista autorizada por el servidor
+async function openSession(data) {
+    const response = await fetch('/api/datos');
+    if (!response.ok)
+        return login('No se pudieron consultar los datos.');
+    ({ ventas: sales, inventario: stock, clientes: customers } = await response.json());
     role = data.rol;
     permittedViews = data.vistas;
     go(permittedViews[0]);
@@ -92,12 +88,21 @@ async function signOut() {
     }
 }
 
+// Si la sesión terminó o venció, se regresa al acceso
+async function checkSession() {
+    const response = await fetch('/api/session').catch(() => null);
+    if (role && response && response.status === 401) {
+        modal.close();
+        login('Tu sesión terminó. Inicia sesión nuevamente.');
+    }
+}
+
 // Al recargar la página se recupera la sesión, si sigue vigente
 async function start() {
     try {
         const response = await fetch('/api/session');
         if (response.ok)
-            return openSession(await response.json());
+            return await openSession(await response.json());
     }
     catch (e) { }
     login();
@@ -122,6 +127,7 @@ function go(s) {
     sortDir = 1;
     app.innerHTML = `<aside><div class="logo">◉ Odoo Orbit</div><p style="color:#b9c1dd">ESPACIO DE TRABAJO</p>${allowed().map(x => `<button class="${x === s ? 'active' : ''}" onclick="go('${x}')">${x}</button>`).join('')}<hr style="border:0;border-top:1px solid #ffffff30"><button onclick="signOut()">Cerrar sesión</button><small style="color:#bbc4e0">Datos ficticios · Solo lectura Odoo</small></aside><main><header><div><h1>${s === 'Inicio' ? 'Panel ejecutivo' : s}</h1><small>Odoo Orbit / ${s}</small></div><div><span class="badge">${role}</span> <small>Acceso local · datos simulados</small></div></header><div class="panel" id="status" style="padding:12px">${statusHtml()}</div><div id="content"></div></main>`;
     render();
+    checkSession();
 }
 
 
@@ -133,7 +139,7 @@ function metrics() {
 }
 
 function filters(inventory = false) {
-    return `<div class="panel filters">${inventory ? '' : `<label>Desde<input id="from" type="date" value="2026-11-01"></label><label>Hasta<input id="to" type="date" value="2026-11-30"></label>`}<label>Producto<select id="prod">${opts(['Todos', ...stock.map(x => x[0])])}</select></label>${inventory ? '' : `<label>Cliente<select id="client">${opts(['Todos', ...customers])}</select></label>`}<label>Categoría<select id="cat">${opts(['Todas', 'Alimentos', 'Accesorios'])}</select></label><button class="primary" onclick="apply()">Aplicar filtros</button><button onclick="go(screen)">Limpiar</button></div><div id="notice"></div><div id="results"></div>`;
+    return `<div class="panel filters">${inventory ? '' : `<label>Desde<input id="from" type="date" value="2026-11-01"></label><label>Hasta<input id="to" type="date" value="2026-11-30"></label>`}<label>Producto<select id="prod">${opts(['Todos', ...new Set(inventory ? stock.map(x => x[0]) : sales.map(x => x[1]))])}</select></label>${inventory ? '' : `<label>Cliente<select id="client">${opts(['Todos', ...customers])}</select></label>`}<label>Categoría<select id="cat">${opts(['Todas', 'Alimentos', 'Accesorios'])}</select></label><button class="primary" onclick="apply()">Aplicar filtros</button><button onclick="go(screen)">Limpiar</button></div><div id="notice"></div><div id="results"></div>`;
 }
 
 
