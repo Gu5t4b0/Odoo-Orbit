@@ -5,7 +5,7 @@
 // Datos y estado de la aplicación
 const roles = ['Administrador', 'Gerente', 'Ventas', 'Inventario'];
 
-let role = '', permittedViews = [], screen = 'Inicio', stale = false, noData = false, current = null, syncMode = 'Manual', syncResult = 'Correcto', syncMsg = '', autoTimer = null, updated = '29/11/2026 17:40', sortDir = 1, sortCol = 0, filtered = [], users = roles.map((r, i) => ({ user: ['admin', 'gerente', 'ventas', 'inventario'][i], name: r + ' demo', role: r, active: true }));
+let role = '', permittedViews = [], screen = 'Inicio', stale = false, noData = false, current = null, syncMode = 'Manual', syncResult = 'Correcto', syncMsg = '', autoTimer = null, updated = '29/11/2026 17:40', sortDir = 1, sortCol = 0, filtered = [], applied = {}, users = roles.map((r, i) => ({ user: ['admin', 'gerente', 'ventas', 'inventario'][i], name: r + ' demo', role: r, active: true }));
 
 // El servidor entrega estos datos después de iniciar sesión, según el rol
 let sales = [], stock = [], customers = [];
@@ -22,6 +22,9 @@ const getCustomers = () => noData ? [] : customers;
 const isLow = x => x[3] !== null && x[2] < x[3];
 
 const stockStatus = x => x[3] === null ? 'Sin mínimo: no se puede evaluar' : isLow(x) ? 'Stock bajo' : 'Normal';
+
+// Texto sin acentos ni mayúsculas, para comparar búsquedas
+const plain = s => String(s).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
 
 const emptyText = () => noData ? 'No hay datos disponibles.' : 'No hay resultados.';
 
@@ -236,9 +239,12 @@ function apply() {
     let inv = screen === 'Inventario';
     if (!inv && (!from.value || !to.value || from.value > to.value)) {
         notice.textContent = 'Corrige el rango de fechas.';
+        filtered = [];
+        results.innerHTML = '';
         return;
     }
     notice.textContent = '';
+    applied = inv ? {} : { from: from.value, to: to.value, prod: prod.value, client: client.value, cat: cat.value };
     filtered = (inv ? getStock() : getSales()).filter(x => (prod.value === 'Todos' || x[inv ? 0 : 1] === prod.value) && (cat.value === 'Todas' || x[inv ? 1 : 2] === cat.value) && (inv || (x[0] >= from.value && x[0] <= to.value && (client.value === 'Todos' || x[3] === client.value))));
     results.innerHTML = (inv ? '' : charts(filtered)) + `<div class="panel"><h2>${inv ? 'Existencias y alertas' : 'Detalle de ventas'}</h2><div class="filters"><input id="search" placeholder="Buscar registros" oninput="drawTable()">${screen === 'Reportes' ? '<button class="primary" onclick="exportDialog()">Exportar reporte</button>' : ''}</div><div id="rows"></div></div>`;
     drawTable();
@@ -247,7 +253,7 @@ function apply() {
 function visibleRows() {
     const inv = screen === 'Inventario';
     const key = x => inv && sortCol === 4 ? stockStatus(x) : x[sortCol] ?? -1;
-    return filtered.filter(x => x.join(' ').toLowerCase().includes(search.value.toLowerCase())).sort((a, b) => (typeof key(a) === 'number' ? key(a) - key(b) : key(a).localeCompare(key(b))) * sortDir);
+    return filtered.filter(x => plain(x.join(' ')).includes(plain(search.value))).sort((a, b) => (typeof key(a) === 'number' ? key(a) - key(b) : key(a).localeCompare(key(b))) * sortDir);
 }
 
 function drawTable() {
@@ -260,7 +266,7 @@ function drawTable() {
 
 // Consulta de clientes
 function clientTable() {
-    const a = getCustomers().filter(x => x.toLowerCase().includes(search.value.toLowerCase())).sort((x, y) => x.localeCompare(y) * sortDir);
+    const a = getCustomers().filter(x => plain(x).includes(plain(search.value))).sort((x, y) => x.localeCompare(y) * sortDir);
     rows.innerHTML = '<table><thead><tr><th onclick="sortDir*=-1;clientTable()">Cliente ↕</th><th>Estado</th></tr></thead><tbody>' + a.map(x => `<tr><td>${x}</td><td>Activo</td></tr>`).join('') + '</tbody></table>' + (a.length ? '' : `<p>${emptyText()}</p>`);
 }
 
@@ -302,8 +308,8 @@ function reportLines(a) {
     const line = x => x[0].padEnd(13) + x[1].padEnd(12) + x[2].padEnd(14) + x[3].padEnd(18) + x[4].padStart(14);
     return [
         'ODOO ORBIT - REPORTE DE VENTAS', 'Datos ficticios de demostración', '',
-        'Generado por: ' + role, 'Periodo: ' + from.value + ' a ' + to.value,
-        'Producto: ' + prod.value + '   Cliente: ' + client.value + '   Categoría: ' + cat.value, '',
+        'Generado por: ' + role, 'Periodo: ' + applied.from + ' a ' + applied.to,
+        'Producto: ' + applied.prod + '   Cliente: ' + applied.client + '   Categoría: ' + applied.cat, '',
         line(['Fecha', 'Producto', 'Categoría', 'Cliente', 'Importe MXN']), '-'.repeat(71),
         ...a.map(x => line([x[0], x[1], x[2], x[3], money(x[4])])), '-'.repeat(71),
         line(['Total', '', '', '', money(a.reduce((s, x) => s + x[4], 0))])
