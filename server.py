@@ -1,6 +1,6 @@
 """Servidor web local de Odoo Orbit.
 
-Rutas: POST /api/login, POST /api/logout, GET /api/session y los archivos de web/.
+Rutas: POST /api/login, POST /api/logout, GET /api/session, GET /api/datos y los archivos de web/.
 """
 import json
 import secrets
@@ -11,6 +11,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from auth import authenticate, usuario_valido
+from datos import datos_para
 
 WEB = Path(__file__).parent / 'web'
 ARCHIVOS = {
@@ -74,6 +75,9 @@ def make_server(find_user, port=8000):
             if self.path == '/api/session':
                 user = self.current_user()
                 return self.reply(200, user) if user else self.reply(401, {'error': 'No hay sesión activa.'})
+            if self.path == '/api/datos':
+                user = self.current_user()
+                return self.reply(200, datos_para(user['rol'])) if user else self.reply(401, {'error': 'No hay sesión activa.'})
             if self.path in ARCHIVOS:
                 nombre, tipo = ARCHIVOS[self.path]
                 return self.send(200, (WEB / nombre).read_bytes(), tipo)
