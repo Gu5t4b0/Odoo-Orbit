@@ -58,8 +58,8 @@ def crear_cuenta(connect, usuario, nombre, rol, password):
         raise ValueError('El nombre es obligatorio y admite hasta 100 caracteres.')
     if rol not in VISTAS:
         raise ValueError('El rol no existe.')
-    if not 12 <= len(password) <= MAX_PASSWORD:
-        raise ValueError('La contraseña debe tener entre 12 y 128 caracteres.')
+    if len(password.strip()) < 12 or len(password) > MAX_PASSWORD:
+        raise ValueError('La contraseña debe tener entre 12 y 128 caracteres, sin contar espacios al inicio o al final.')
     conexion = connect()
     try:
         cursor = conexion.cursor()
