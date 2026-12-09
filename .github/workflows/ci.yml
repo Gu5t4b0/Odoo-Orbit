@@ -1,0 +1,80 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  pruebas:
+    name: Revisión y pruebas
+    runs-on: ubuntu-latest
+    steps:
+      - name: Descargar el código
+        uses: actions/checkout@v5
+      - name: Preparar Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - name: Instalar dependencias
+        run: pip install -r requirements.txt ruff
+      - name: Revisar el código
+        run: |
+          ruff check --select E,F --ignore E501 .
+          node --check web/app.js
+      - name: Ejecutar las pruebas
+        run: python pruebas.py
+
+  despliegue:
+    name: Despliegue de verificación
+    needs: pruebas
+    runs-on: ubuntu-latest
+    steps:
+      - name: Descargar el código
+        uses: actions/checkout@v5
+      - name: Crear la configuración
+        run: |
+          cp .env.example .env
+          sed -i "s/cambia-esta-contrasena/$(openssl rand -hex 16)/; s/cambia-tambien-esta/$(openssl rand -hex 16)/" .env
+          CLAVE=$(openssl rand -hex 16)
+          echo "::add-mask::$CLAVE"
+          echo "ORBIT_CLAVE=$CLAVE" >> "$GITHUB_ENV"
+      - name: Construir e iniciar los contenedores
+        run: docker compose up -d --build --wait --wait-timeout 240
+      - name: Mostrar contenedores y base de datos
+        run: |
+          docker compose ps --format 'table {{.Service}}\t{{.Image}}\t{{.Status}}'
+          docker compose exec -T db sh -c 'MYSQL_PWD=$MYSQL_PASSWORD mysql -t -u $MYSQL_USER odoo_orbit -e "SHOW TABLES; SELECT * FROM roles; DESCRIBE usuarios;"'
+      - name: Verificar el despliegue
+        run: |
+          docker compose exec -T -e ORBIT_CLAVE app python -c "
+          import os
+          from database import Repositorio, connect_factory
+          Repositorio(connect_factory()).crear('admin_ci', 'Administrador de prueba', 'Administrador', os.environ['ORBIT_CLAVE'])"
+          python3 herramientas/verificar.py https://localhost:8443 admin_ci
+      - name: Probar respaldo y recuperación
+        run: |
+          contar() { docker compose exec -T db sh -c 'MYSQL_PWD=$MYSQL_PASSWORD mysql -N -u $MYSQL_USER odoo_orbit -e "SELECT COUNT(*) FROM usuarios"'; }
+          ANTES=$(contar); echo "Cuentas antes del respaldo: $ANTES"
+          docker compose exec -T db sh /herramientas/respaldar.sh
+          docker compose exec -T db sh -c 'MYSQL_PWD=$MYSQL_PASSWORD mysql -u $MYSQL_USER odoo_orbit -e "DELETE FROM usuarios"'
+          echo "Cuentas después de la pérdida simulada: $(contar)"
+          docker compose exec -T db sh /herramientas/restaurar.sh "$(ls respaldos)"
+          DESPUES=$(contar); echo "Cuentas recuperadas: $DESPUES"
+          test "$ANTES" = "$DESPUES"
+      - name: Probar el regreso a la versión anterior
+        run: |
+          echo "Se instala una versión 1.0.1 que falla al iniciar"
+          printf 'FROM odoo-orbit:1.0.0\nCMD ["python", "-c", "raise SystemExit(1)"]\n' | docker build -q -t odoo-orbit:1.0.1 -
+          ORBIT_VERSION=1.0.1 docker compose up -d --no-build --wait --wait-timeout 60 app && exit 1
+          echo "La versión 1.0.1 falló; se regresa a la 1.0.0"
+          ORBIT_VERSION=1.0.0 docker compose up -d --no-build --wait --wait-timeout 120
+          sleep 6
+          python3 herramientas/verificar.py https://localhost:8443 admin_ci
+      - name: Mostrar los registros si algo falla
+        if: failure()
+        run: docker compose logs --tail 60
