@@ -8,7 +8,7 @@ from getpass import getpass
 
 import mysql.connector
 
-from auth import MAX_PASSWORD, VISTAS, crear_hash, usuario_valido
+from auth import VISTAS, crear_hash, validar_cuenta, validar_password
 
 QUERY = '''
 SELECT u.id_usuario, u.usuario, u.password_hash, u.activo,
@@ -38,56 +38,75 @@ def connect_factory():
     return connect
 
 
-def repository(connect):
-    """Devuelve la función find_user que utiliza auth.authenticate."""
-    def find_user(usuario):
-        conexion = connect()
+class Repositorio:
+    """Operaciones sobre las tablas usuarios y roles."""
+
+    def __init__(self, connect):
+        self.connect = connect
+
+    def consultar(self, sql, datos=()):
+        conexion = self.connect()
         try:
             cursor = conexion.cursor(dictionary=True)
-            cursor.execute(QUERY, (usuario,))  # El parámetro viaja separado del SQL.
-            return cursor.fetchone()
+            cursor.execute(sql, datos)  # Los datos viajan separados del SQL.
+            return cursor.fetchall()
         finally:
             conexion.close()
-    return find_user
 
-
-def crear_cuenta(connect, usuario, nombre, rol, password):
-    if not usuario_valido(usuario):
-        raise ValueError('El usuario debe tener de 3 a 50 letras, números, punto, guion o guion bajo.')
-    if not nombre or len(nombre) > 100:
-        raise ValueError('El nombre es obligatorio y admite hasta 100 caracteres.')
-    if rol not in VISTAS:
-        raise ValueError('El rol no existe.')
-    if len(password.strip()) < 12 or len(password) > MAX_PASSWORD:
-        raise ValueError('La contraseña debe tener entre 12 y 128 caracteres, sin contar espacios al inicio o al final.')
-    conexion = connect()
-    try:
-        cursor = conexion.cursor()
-        cursor.execute('SELECT id_rol FROM roles WHERE nombre = %s', (rol,))
-        fila = cursor.fetchone()
-        if not fila:
-            raise ValueError('El rol no está registrado en la base de datos.')
+    def guardar(self, sql, datos):
+        conexion = self.connect()
         try:
-            cursor.execute(
-                'INSERT INTO usuarios (id_rol, usuario, nombre, password_hash, activo) VALUES (%s, %s, %s, %s, 1)',
-                (fila[0], usuario, nombre, crear_hash(password)))
+            conexion.cursor().execute(sql, datos)
+            conexion.commit()
+        finally:
+            conexion.close()
+
+    def disponible(self):
+        """Falla si la base de datos no responde o no tiene las tablas."""
+        self.consultar('SELECT COUNT(*) AS total FROM roles')
+
+    def find_user(self, usuario):
+        filas = self.consultar(QUERY, (usuario,))
+        return filas[0] if filas else None
+
+    def listar(self):
+        filas = self.consultar('SELECT u.usuario, u.nombre, r.nombre AS rol, u.activo '
+                               'FROM usuarios u JOIN roles r ON r.id_rol = u.id_rol ORDER BY u.usuario')
+        return [{**fila, 'activo': bool(fila['activo'])} for fila in filas]
+
+    def id_rol(self, rol):
+        filas = self.consultar('SELECT id_rol FROM roles WHERE nombre = %s', (rol,))
+        if not filas:
+            raise ValueError('El rol no está registrado en la base de datos.')
+        return filas[0]['id_rol']
+
+    def crear(self, usuario, nombre, rol, password):
+        validar_cuenta(usuario, nombre, rol)
+        validar_password(password)
+        try:
+            self.guardar('INSERT INTO usuarios (id_rol, usuario, nombre, password_hash, activo) VALUES (%s, %s, %s, %s, 1)',
+                         (self.id_rol(rol), usuario, nombre.strip(), crear_hash(password)))
         except mysql.connector.IntegrityError as error:
             raise ValueError('Ese usuario ya existe.') from error
-        conexion.commit()
-    finally:
-        conexion.close()
+
+    def actualizar(self, usuario, nombre, rol, activo):
+        validar_cuenta(usuario, nombre, rol)
+        if not self.find_user(usuario):
+            raise ValueError('Ese usuario no existe.')
+        self.guardar('UPDATE usuarios SET nombre = %s, id_rol = %s, activo = %s WHERE usuario = %s',
+                     (nombre.strip(), self.id_rol(rol), int(activo), usuario))
 
 
 if __name__ == '__main__':
     try:
-        connect = connect_factory()
+        repositorio = Repositorio(connect_factory())
         usuario = input('Nuevo usuario de Odoo Orbit: ').strip()
         nombre = input('Nombre completo: ').strip()
         rol = input(f'Rol ({", ".join(VISTAS)}): ').strip()
         password = getpass('Nueva contraseña de la aplicación (mínimo 12 caracteres): ')
         if password != getpass('Repetir contraseña: '):
             raise ValueError('Las contraseñas no coinciden.')
-        crear_cuenta(connect, usuario, nombre, rol, password)
+        repositorio.crear(usuario, nombre, rol, password)
         print('Cuenta creada en odoo_orbit. No se modificó Odoo.')
     except ValueError as error:
         raise SystemExit(f'No se creó la cuenta: {error}')

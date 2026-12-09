@@ -27,6 +27,21 @@ def usuario_valido(usuario):
     return isinstance(usuario, str) and FORMATO_USUARIO.fullmatch(usuario) is not None
 
 
+def validar_cuenta(usuario, nombre, rol):
+    """Revisa los datos de una cuenta; si algo está mal, lo explica con ValueError."""
+    if not usuario_valido(usuario):
+        raise ValueError('El usuario debe tener de 3 a 50 letras, números, punto, guion o guion bajo.')
+    if not isinstance(nombre, str) or not 0 < len(nombre.strip()) <= 100:
+        raise ValueError('El nombre es obligatorio y admite hasta 100 caracteres.')
+    if not isinstance(rol, str) or rol not in VISTAS:
+        raise ValueError('El rol no existe.')
+
+
+def validar_password(password):
+    if not isinstance(password, str) or len(password.strip()) < 12 or len(password) > MAX_PASSWORD:
+        raise ValueError('La contraseña debe tener entre 12 y 128 caracteres, sin contar espacios al inicio o al final.')
+
+
 def crear_hash(password):
     """Devuelve el texto que se guarda en usuarios.password_hash."""
     salt = secrets.token_bytes(16)

@@ -1,8 +1,10 @@
-"""Servidor web local de Odoo Orbit.
+"""Servidor web de Odoo Orbit.
 
-Rutas: POST /api/login, POST /api/logout, GET /api/session, GET /api/datos y los archivos de web/.
+Rutas: /api/login, /api/logout, /api/session, /api/datos, /api/usuarios, /api/salud
+y los archivos de web/. La configuración se toma de variables de entorno.
 """
 import json
+import os
 import secrets
 import threading
 import time
@@ -10,10 +12,16 @@ from http.cookies import CookieError, SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from auth import authenticate, usuario_valido
+from auth import authenticate, usuario_valido, validar_cuenta
 from datos import datos_para
 
-WEB = Path(__file__).parent / 'web'
+CARPETA = Path(__file__).parent
+WEB = CARPETA / 'web'
+VERSION = (CARPETA / 'VERSION').read_text(encoding='utf-8').strip()
+HOST = os.environ.get('ORBIT_HOST', '127.0.0.1')
+PUERTO = int(os.environ.get('ORBIT_PORT', '8000'))
+# Con HTTPS, la cookie de sesión solo viaja cifrada.
+COOKIE = 'Path=/; HttpOnly; SameSite=Strict' + ('; Secure' if os.environ.get('ORBIT_HTTPS') == '1' else '')
 ARCHIVOS = {
     '/': ('index.html', 'text/html; charset=utf-8'),
     '/app.js': ('app.js', 'text/javascript; charset=utf-8'),
@@ -22,10 +30,10 @@ ARCHIVOS = {
 DURACION = 1800  # La sesión dura 30 minutos.
 MAX_INTENTOS = 5  # Fallos seguidos antes de bloquear el acceso.
 BLOQUEO = 300  # El bloqueo dura 5 minutos.
-BORRAR_COOKIE = 'orbit=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0'
+BORRAR_COOKIE = f'orbit=; {COOKIE}; Max-Age=0'
 
 
-def make_server(find_user, port=8000):
+def make_server(repositorio, host=HOST, port=PUERTO):
     sessions = {}  # token -> (momento en que vence, datos del usuario)
     fallos = {}  # usuario -> (fallos seguidos, momento en que se olvidan)
     candado = threading.Lock()
@@ -40,6 +48,11 @@ def make_server(find_user, port=8000):
             for nombre in [n for n, (_, vence) in fallos.items() if vence < ahora]:
                 del fallos[nombre]  # Se olvidan los fallos antiguos.
             fallos[usuario] = (fallos.get(usuario, (0, 0))[0] + 1, ahora + BLOQUEO)
+
+    def cerrar_sesiones(usuario):
+        for token, (_, user) in list(sessions.items()):
+            if user['usuario'].lower() == usuario.lower():
+                sessions.pop(token, None)
 
     class Handler(BaseHTTPRequestHandler):
         def send(self, status, body, content_type, cookie=None):
@@ -71,7 +84,28 @@ def make_server(find_user, port=8000):
                 return None
             return user
 
+        def es_admin(self):
+            user = self.current_user()
+            if not user:
+                self.reply(401, {'error': 'No hay sesión activa.'})
+            elif user['rol'] != 'Administrador':
+                self.reply(403, {'error': 'Tu rol no tiene permiso.'})
+            else:
+                return user
+
+        def sin_base(self, error):
+            self.log_error('Error al consultar la base de datos: %s', type(error).__name__)
+            return self.reply(503, {'error': 'No se pudo consultar la base de datos'})
+
         def do_GET(self):
+            if self.path == '/api/salud':
+                try:
+                    repositorio.disponible()
+                    return self.reply(200, {'estado': 'ok', 'version': VERSION})
+                except Exception as error:
+                    return self.sin_base(error)
+            if self.path == '/api/usuarios':
+                return self.usuarios() if self.es_admin() else None
             if self.path == '/api/session':
                 user = self.current_user()
                 return self.reply(200, user) if user else self.reply(401, {'error': 'No hay sesión activa.'})
@@ -100,7 +134,38 @@ def make_server(find_user, port=8000):
                 return self.reply(200, {'ok': True}, BORRAR_COOKIE)
             if self.path == '/api/login':
                 return self.login(payload)
+            if self.path == '/api/usuarios':
+                return self.guardar_usuario(payload)
             return self.reply(404, {'error': 'No encontrado'})
+
+        def usuarios(self):
+            try:
+                return self.reply(200, {'usuarios': repositorio.listar()})
+            except Exception as error:
+                return self.sin_base(error)
+
+        def guardar_usuario(self, payload):
+            admin = self.es_admin()
+            if not admin:
+                return
+            usuario, nombre, rol = (payload.get(campo) for campo in ('usuario', 'nombre', 'rol'))
+            try:
+                if payload.get('accion') == 'crear':
+                    repositorio.crear(usuario, nombre, rol, payload.get('password'))
+                else:
+                    validar_cuenta(usuario, nombre, rol)
+                    activo = payload.get('activo') is True
+                    propia = usuario.lower() == admin['usuario'].lower()
+                    if propia and (not activo or rol != 'Administrador'):
+                        raise ValueError('No puedes dar de baja ni cambiar el rol de tu propia cuenta.')
+                    repositorio.actualizar(usuario, nombre, rol, activo)
+                    if not propia:
+                        cerrar_sesiones(usuario)  # El cambio aplica de inmediato.
+            except ValueError as error:
+                return self.reply(400, {'error': str(error)})
+            except Exception as error:
+                return self.sin_base(error)
+            return self.usuarios()
 
         def login(self, payload):
             usuario = payload.get('usuario')
@@ -108,10 +173,9 @@ def make_server(find_user, port=8000):
             if bloqueado(clave):
                 return self.reply(429, {'error': 'Demasiados intentos. Espera 5 minutos e inténtalo nuevamente.'})
             try:
-                user = authenticate(find_user, usuario, payload.get('password'))
+                user = authenticate(repositorio.find_user, usuario, payload.get('password'))
             except Exception as error:
-                self.log_error('Error al consultar la base de datos: %s', type(error).__name__)
-                return self.reply(503, {'error': 'No se pudo consultar la base de datos'})
+                return self.sin_base(error)
             if not user:
                 if clave:
                     registrar_fallo(clave)
@@ -120,15 +184,15 @@ def make_server(find_user, port=8000):
             sessions.pop(self.token(), None)
             token = secrets.token_urlsafe(32)
             sessions[token] = (time.monotonic() + DURACION, user)
-            return self.reply(200, user, f'orbit={token}; Path=/; HttpOnly; SameSite=Strict; Max-Age={DURACION}')
+            return self.reply(200, user, f'orbit={token}; {COOKIE}; Max-Age={DURACION}')
 
-    return ThreadingHTTPServer(('127.0.0.1', port), Handler)
+    return ThreadingHTTPServer((host, port), Handler)
 
 
 if __name__ == '__main__':
-    from database import connect_factory, repository
-    server = make_server(repository(connect_factory()))
-    print('Abre http://127.0.0.1:8000 en Chrome. Ctrl+C para terminar.')
+    from database import Repositorio, connect_factory
+    server = make_server(Repositorio(connect_factory()))
+    print(f'Odoo Orbit {VERSION} en http://{HOST}:{PUERTO}. Ctrl+C para terminar.')
     try:
         server.serve_forever()
     except KeyboardInterrupt:
