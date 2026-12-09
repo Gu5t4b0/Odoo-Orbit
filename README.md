@@ -8,9 +8,25 @@ Dashboard ejecutivo para consultar ventas, clientes e inventario de Odoo. Proyec
 
 Se implementó el **inicio de sesión con control de acceso por roles** (RF-01, CU-01). Las credenciales se validan en el servidor contra MySQL. Las demás pantallas conservan los datos ficticios del prototipo de la Actividad 05.
 
+## Actividad 07: pruebas y correcciones
+
+Se corrigieron los defectos encontrados en las pruebas:
+
+- Bloqueo de 5 minutos después de cinco intentos fallidos de acceso.
+- Regreso al acceso cuando la sesión termina o vence.
+- Datos entregados por el servidor solo con sesión y según el rol.
+- Reporte con los filtros realmente aplicados.
+- Búsqueda sin importar acentos.
+- Rechazo de contraseñas formadas por espacios.
+
+Pendientes: guardar en MySQL las cuentas de la pantalla Usuarios (RF-09) y usar HTTPS (RNF-03).
+
+## Estructura
+
 | Archivo | Qué hace |
 |---|---|
 | `auth.py` | Reglas de acceso: contraseñas con hash, cuentas activas y vistas por rol |
+| `datos.py` | Datos ficticios que recibe cada rol |
 | `database.py` | Consulta MySQL y registra cuentas nuevas |
 | `server.py` | Servidor web local y sesiones |
 | `web/` | Pantallas del dashboard |
@@ -51,4 +67,4 @@ No necesitan MySQL. El resultado de la última ejecución está en `evidencias/p
 
 ## Alcance
 
-Es un servidor local con fines académicos. Para usarlo en producción harían falta HTTPS, límite de intentos de acceso y datos protegidos por rol en el servidor.
+Es un servidor local con fines académicos. Para usarlo en producción harían falta HTTPS y la conexión real con Odoo.

@@ -73,7 +73,7 @@ inactiva, inexistente = entrar('inactivo'), entrar('nadie')
 comprobar('P03 cuenta inactiva o inexistente: HTTP 401 con el mismo mensaje',
           inactiva[:2] == inexistente[:2] == (401, {'error': MENSAJE}))
 
-estado, datos, _ = entrar('inventario')
+estado, datos, cookie_inventario = entrar('inventario')
 comprobar('P04 Inventario: únicamente Inicio e Inventario', estado == 200 and datos['vistas'] == ['Inicio', 'Inventario'])
 
 pedir('/api/logout', {}, cookie)
@@ -83,6 +83,16 @@ comprobar('P06 entrada SQL maliciosa rechazada: HTTP 401', entrar("' OR '1'='1' 
 
 comprobar('P07 datos vacíos o incompletos: HTTP 401',
           entrar('', '')[0] == 401 and pedir('/api/login', {'usuario': 'gerente'})[0] == 401)
+
+codigos = [entrar('inventario', f'equivocada-{i}')[0] for i in range(6)]
+comprobar('P08 bloqueo tras cinco fallos: HTTP 429, aun con la contraseña correcta',
+          codigos == [401] * 5 + [429] and entrar('inventario')[0] == 429)
+
+comprobar('P09 datos sin sesión: HTTP 401', pedir('/api/datos')[0] == 401)
+
+todo = pedir('/api/datos', cookie=entrar('gerente')[2])[1]
+comprobar('P10 datos por rol: Gerente recibe todo e Inventario solo existencias',
+          all(todo.values()) and [n for n, filas in pedir('/api/datos', cookie=cookie_inventario)[1].items() if filas] == ['inventario'])
 
 server.shutdown()
 print(f'Resultado: {sum(resultados)} de {len(resultados)} pruebas satisfactorias.')
