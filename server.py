@@ -4,12 +4,13 @@ Rutas: POST /api/login, POST /api/logout, GET /api/session y los archivos de web
 """
 import json
 import secrets
+import threading
 import time
 from http.cookies import CookieError, SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from auth import authenticate
+from auth import authenticate, usuario_valido
 
 WEB = Path(__file__).parent / 'web'
 ARCHIVOS = {
@@ -18,11 +19,26 @@ ARCHIVOS = {
     '/estilos.css': ('estilos.css', 'text/css; charset=utf-8'),
 }
 DURACION = 1800  # La sesión dura 30 minutos.
+MAX_INTENTOS = 5  # Fallos seguidos antes de bloquear el acceso.
+BLOQUEO = 300  # El bloqueo dura 5 minutos.
 BORRAR_COOKIE = 'orbit=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0'
 
 
 def make_server(find_user, port=8000):
     sessions = {}  # token -> (momento en que vence, datos del usuario)
+    fallos = {}  # usuario -> (fallos seguidos, momento en que se olvidan)
+    candado = threading.Lock()
+
+    def bloqueado(usuario):
+        cantidad, vence = fallos.get(usuario, (0, 0))
+        return cantidad >= MAX_INTENTOS and time.monotonic() < vence
+
+    def registrar_fallo(usuario):
+        with candado:
+            ahora = time.monotonic()
+            for nombre in [n for n, (_, vence) in fallos.items() if vence < ahora]:
+                del fallos[nombre]  # Se olvidan los fallos antiguos.
+            fallos[usuario] = (fallos.get(usuario, (0, 0))[0] + 1, ahora + BLOQUEO)
 
     class Handler(BaseHTTPRequestHandler):
         def send(self, status, body, content_type, cookie=None):
@@ -83,13 +99,20 @@ def make_server(find_user, port=8000):
             return self.reply(404, {'error': 'No encontrado'})
 
         def login(self, payload):
+            usuario = payload.get('usuario')
+            clave = usuario.lower() if usuario_valido(usuario) else None
+            if bloqueado(clave):
+                return self.reply(429, {'error': 'Demasiados intentos. Espera 5 minutos e inténtalo nuevamente.'})
             try:
-                user = authenticate(find_user, payload.get('usuario'), payload.get('password'))
+                user = authenticate(find_user, usuario, payload.get('password'))
             except Exception as error:
                 self.log_error('Error al consultar la base de datos: %s', type(error).__name__)
                 return self.reply(503, {'error': 'No se pudo consultar la base de datos'})
             if not user:
+                if clave:
+                    registrar_fallo(clave)
                 return self.reply(401, {'error': 'No fue posible iniciar sesión. Verifica tus datos de acceso e inténtalo nuevamente.'})
+            fallos.pop(clave, None)
             sessions.pop(self.token(), None)
             token = secrets.token_urlsafe(32)
             sessions[token] = (time.monotonic() + DURACION, user)
