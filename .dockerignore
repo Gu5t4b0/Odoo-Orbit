@@ -1,0 +1,9 @@
+.git
+.github
+.env
+respaldos
+evidencias
+herramientas
+proxy
+pruebas.py
+**/__pycache__
