@@ -8,4 +8,9 @@ P07 OK | datos vacíos o incompletos: HTTP 401
 P08 OK | bloqueo tras cinco fallos: HTTP 429, aun con la contraseña correcta
 P09 OK | datos sin sesión: HTTP 401
 P10 OK | datos por rol: Gerente recibe todo e Inventario solo existencias
-Resultado: 10 de 10 pruebas satisfactorias.
+P11 OK | usuarios: HTTP 401 sin sesión y 403 si no es Administrador
+P12 OK | alta de usuario: puede entrar; se rechazan duplicados y contraseñas inválidas
+P13 OK | baja de usuario: se cierra su sesión y ya no puede entrar
+P14 OK | el administrador no puede dar de baja su propia cuenta: HTTP 400
+P15 OK | estado del sistema: HTTP 200 y versión correcta
+Resultado: 15 de 15 pruebas satisfactorias.
