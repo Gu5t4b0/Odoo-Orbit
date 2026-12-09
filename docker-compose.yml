@@ -1,0 +1,57 @@
+# Odoo Orbit: base de datos, aplicación y acceso por HTTPS.
+# Antes de iniciar, copia .env.example como .env y cambia las contraseñas.
+name: odoo-orbit
+
+services:
+  db:
+    image: mysql:8.4
+    restart: unless-stopped
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?Falta en el archivo .env}
+      MYSQL_DATABASE: odoo_orbit
+      MYSQL_USER: ${ORBIT_DB_USER:?Falta en el archivo .env}
+      MYSQL_PASSWORD: ${ORBIT_DB_PASSWORD:?Falta en el archivo .env}
+    volumes:
+      - datos_mysql:/var/lib/mysql
+      - ./esquema_referencia.sql:/docker-entrypoint-initdb.d/01_esquema.sql:ro
+      - ./herramientas:/herramientas:ro
+      - ./respaldos:/respaldos
+    healthcheck:
+      test: ["CMD-SHELL", "MYSQL_PWD=$$MYSQL_PASSWORD mysqladmin ping -h 127.0.0.1 -u $$MYSQL_USER --silent"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+
+  app:
+    build: .
+    image: odoo-orbit:${ORBIT_VERSION:-1.0.0}
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      ORBIT_DB_HOST: db
+      ORBIT_DB_PORT: "3306"
+      ORBIT_DB_USER: ${ORBIT_DB_USER}
+      ORBIT_DB_PASSWORD: ${ORBIT_DB_PASSWORD}
+      ORBIT_HTTPS: "1"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8000/api/salud', timeout=4)"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+
+  proxy:
+    build: ./proxy
+    restart: unless-stopped
+    depends_on:
+      app:
+        condition: service_healthy
+    ports:
+      - "${ORBIT_HTTPS_PORT:-8443}:443"
+    volumes:
+      - certificado:/etc/nginx/certificado
+
+volumes:
+  datos_mysql:
+  certificado:
