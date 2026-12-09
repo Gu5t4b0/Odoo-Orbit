@@ -1,11 +1,11 @@
-// Odoo Orbit · Actividad 06
-// El inicio de sesión se valida en el servidor (server.py) contra MySQL.
-// Las demás pantallas conservan los datos ficticios del prototipo.
+// Odoo Orbit
+// El inicio de sesión y las cuentas se validan en el servidor (server.py) contra MySQL.
+// Ventas, clientes e inventario usan datos ficticios.
 
 // Datos y estado de la aplicación
 const roles = ['Administrador', 'Gerente', 'Ventas', 'Inventario'];
 
-let role = '', permittedViews = [], screen = 'Inicio', stale = false, noData = false, current = null, syncMode = 'Manual', syncResult = 'Correcto', syncMsg = '', autoTimer = null, updated = '29/11/2026 17:40', sortDir = 1, sortCol = 0, filtered = [], applied = {}, users = roles.map((r, i) => ({ user: ['admin', 'gerente', 'ventas', 'inventario'][i], name: r + ' demo', role: r, active: true }));
+let role = '', permittedViews = [], screen = 'Inicio', stale = false, noData = false, current = null, syncMode = 'Manual', syncResult = 'Correcto', syncMsg = '', autoTimer = null, updated = '29/11/2026 17:40', sortDir = 1, sortCol = 0, filtered = [], applied = {}, users = [];
 
 // El servidor entrega estos datos después de iniciar sesión, según el rol
 let sales = [], stock = [], customers = [];
@@ -43,7 +43,7 @@ function login(message = '') {
     sales = [];
     stock = [];
     customers = [];
-    app.innerHTML = `<div class="login"><div class="logo">◉ Odoo Orbit</div><p class="muted">Dashboard ejecutivo · Actividad 06</p><h1>Iniciar sesión</h1><p>Ingresa tu cuenta registrada en Odoo Orbit.</p><form onsubmit="event.preventDefault();signIn()"><label>Usuario<input id="u" autocomplete="username" required></label><label>Contraseña<input id="p" type="password" autocomplete="current-password" required></label><button class="primary" style="width:100%">Iniciar sesión</button><button type="button" style="width:100%;margin-top:8px" onclick="cancelLogin()">Cancelar</button><p id="notice">${esc(message)}</p></form><small>Autenticación local. Las demás pantallas conservan datos de prototipo.</small></div>`;
+    app.innerHTML = `<div class="login"><div class="logo">◉ Odoo Orbit</div><p class="muted">Dashboard ejecutivo · versión 1.0.0</p><h1>Iniciar sesión</h1><p>Ingresa tu cuenta registrada en Odoo Orbit.</p><form onsubmit="event.preventDefault();signIn()"><label>Usuario<input id="u" autocomplete="username" required></label><label>Contraseña<input id="p" type="password" autocomplete="current-password" required></label><button class="primary" style="width:100%">Iniciar sesión</button><button type="button" style="width:100%;margin-top:8px" onclick="cancelLogin()">Cancelar</button><p id="notice">${esc(message)}</p></form><small>Ventas, clientes e inventario son datos de demostración.</small></div>`;
 }
 
 function cancelLogin() {
@@ -77,6 +77,7 @@ async function openSession(data) {
         return login('No se pudieron consultar los datos.');
     ({ ventas: sales, inventario: stock, clientes: customers } = await response.json());
     role = data.rol;
+    current = data.usuario;
     permittedViews = data.vistas;
     go(permittedViews[0]);
 }
@@ -337,56 +338,68 @@ function buildPdf(lines) {
 }
 
 
-// Administración de usuarios
-function userPage(message = '') {
-    content.innerHTML = `<div class="panel"><h2>Cuentas de Odoo Orbit</h2><p class="muted">Pantalla de demostración: estos cambios no se guardan en MySQL. Las cuentas reales se registran con database.py.</p>${message ? `<p class="ok">${esc(message)}</p>` : ''}<button class="primary" onclick="editUser(-1)">Registrar usuario</button><table><tr><th>Usuario</th><th>Nombre</th><th>Rol</th><th>Estado</th><th>Acciones</th></tr>${users.map((x, i) => `<tr><td>${esc(x.user)}</td><td>${esc(x.name)}</td><td>${esc(x.role)}</td><td>${x.active ? 'Activo' : 'Inactivo'}</td><td><button onclick="editUser(${i})">Editar</button> ${x.active ? `<button onclick="disableUser(${i})" ${x === current ? 'disabled title="No puedes dar de baja tu propia cuenta"' : ''}>Dar de baja</button>` : `<button onclick="enableUser(${i})">Reactivar</button>`}</td></tr>`).join('')}</table></div>`;
+// Administración de usuarios: el servidor guarda los cambios en MySQL
+async function callUsers(data) {
+    const options = data && { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) };
+    const response = await fetch('/api/usuarios', options).catch(() => null);
+    if (!response)
+        throw new Error('No hay conexión con el servidor.');
+    const result = await response.json();
+    if (response.status === 401) {
+        modal.close();
+        login('Tu sesión terminó. Inicia sesión nuevamente.');
+    }
+    if (!response.ok)
+        throw new Error(result.error);
+    users = result.usuarios;
+}
+
+async function userPage(message = '') {
+    let problem = '';
+    if (!message) {
+        users = [];
+        await callUsers().catch(e => problem = e.message);
+    }
+    if (!role || screen !== 'Usuarios')
+        return;
+    content.innerHTML = `<div class="panel"><h2>Cuentas de Odoo Orbit</h2>${message ? `<p class="ok">${esc(message)}</p>` : ''}${problem ? `<p class="warn">${esc(problem)}</p>` : ''}<button class="primary" onclick="editUser(-1)">Registrar usuario</button><table><tr><th>Usuario</th><th>Nombre</th><th>Rol</th><th>Estado</th><th>Acciones</th></tr>${users.map((x, i) => `<tr><td>${esc(x.usuario)}</td><td>${esc(x.nombre)}</td><td>${esc(x.rol)}</td><td>${x.activo ? 'Activo' : 'Inactivo'}</td><td><button onclick="editUser(${i})">Editar</button> <button onclick="confirmActive(${i}, ${!x.activo})" ${x.usuario === current ? 'disabled title="No puedes dar de baja tu propia cuenta"' : ''}>${x.activo ? 'Dar de baja' : 'Reactivar'}</button></td></tr>`).join('')}</table></div>`;
 }
 
 function editUser(i) {
-    let x = users[i] || { user: '', name: '', role: 'Ventas' };
-    modal.innerHTML = `<h2>${i < 0 ? 'Registrar' : 'Modificar'} usuario</h2><form onsubmit="event.preventDefault();saveUser(${i})"><label>Usuario<input id="eu" required value="${esc(x.user)}"></label><label>Nombre<input id="en" required value="${esc(x.name)}"></label><label>Rol<select id="er">${opts(roles)}</select></label>${i < 0 ? '<small>Cuenta de demostración: no se guarda en MySQL.</small>' : ''}<p><button class="primary">Guardar</button> <button type="button" onclick="modal.close()">Cancelar</button></p><p id="err"></p></form>`;
-    er.value = x.role;
+    const x = users[i] || { usuario: '', nombre: '', rol: 'Ventas' };
+    modal.innerHTML = `<h2>${i < 0 ? 'Registrar' : 'Modificar'} usuario</h2><form onsubmit="event.preventDefault();saveUser(${i})"><label>Usuario<input id="eu" required value="${esc(x.usuario)}" ${i < 0 ? '' : 'readonly'}></label><label>Nombre<input id="en" required value="${esc(x.nombre)}"></label><label>Rol<select id="er">${opts(roles)}</select></label>${i < 0 ? '<label>Contraseña (mínimo 12 caracteres)<input id="ep" type="password" autocomplete="new-password" required></label>' : ''}<p><button class="primary">Guardar</button> <button type="button" onclick="modal.close()">Cancelar</button></p><p id="err"></p></form>`;
+    er.value = x.rol;
     modal.showModal();
 }
 
 function saveUser(i) {
-    if (users.some((x, j) => j !== i && x.user === eu.value.trim())) {
-        err.textContent = 'Usuario duplicado.';
-        return;
-    }
-    let x = { user: eu.value.trim(), name: en.value.trim(), role: er.value, active: i < 0 ? true : users[i].active };
-    if (!x.user || !x.name) {
-        err.textContent = 'Completa los datos.';
-        return;
-    }
-    if (users[i] && users[i] === current && x.role !== current.role) {
-        err.textContent = 'No puedes cambiar el rol de tu propia cuenta.';
-        return;
-    }
+    const data = { accion: i < 0 ? 'crear' : 'actualizar', usuario: eu.value.trim(), nombre: en.value.trim(), rol: er.value };
     if (i < 0)
-        users.push(x);
-    else {
-        if (users[i] === current)
-            current = x;
-        users[i] = x;
-    }
-    modal.close();
-    userPage(i < 0 ? `Usuario ${x.user} registrado correctamente.` : `Usuario ${x.user} actualizado correctamente.`);
+        data.password = ep.value;
+    else
+        data.activo = users[i].activo;
+    return changeUser(data, `Usuario ${data.usuario} ${i < 0 ? 'registrado' : 'actualizado'} correctamente.`);
 }
 
-function disableUser(i) {
-    modal.innerHTML = `<h2>Dar de baja</h2><p>¿Confirmar la baja de <b>${esc(users[i].user)}</b>? La cuenta no podrá iniciar sesión.</p><p><button class="primary" onclick="setActive(${i}, false)">Confirmar baja</button> <button onclick="modal.close()">Cancelar</button></p>`;
+function confirmActive(i, active) {
+    modal.innerHTML = `<h2>${active ? 'Reactivar' : 'Dar de baja'}</h2><p>${active ? `¿Reactivar a <b>${esc(users[i].usuario)}</b>? Podrá volver a iniciar sesión.` : `¿Confirmar la baja de <b>${esc(users[i].usuario)}</b>? La cuenta no podrá iniciar sesión.`}</p><p><button class="primary" onclick="setActive(${i}, ${active})">${active ? 'Confirmar' : 'Confirmar baja'}</button> <button onclick="modal.close()">Cancelar</button></p><p id="err"></p>`;
     modal.showModal();
 }
 
-function enableUser(i) {
-    setActive(i, true);
+function setActive(i, active) {
+    const { usuario, nombre, rol } = users[i];
+    return changeUser({ accion: 'actualizar', usuario, nombre, rol, activo: active }, `Usuario ${usuario} ${active ? 'reactivado' : 'dado de baja'} correctamente.`);
 }
 
-function setActive(i, active) {
-    users[i].active = active;
-    modal.close();
-    userPage(`Usuario ${users[i].user} ${active ? 'reactivado' : 'dado de baja'} correctamente.`);
+async function changeUser(data, message) {
+    try {
+        await callUsers(data);
+        modal.close();
+        userPage(message);
+    }
+    catch (e) {
+        err.textContent = e.message;
+    }
 }
 
 start();
