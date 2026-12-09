@@ -5,4 +5,7 @@ P04 OK | Inventario: únicamente Inicio e Inventario
 P05 OK | cierre de sesión: HTTP 401 al consultar sesión
 P06 OK | entrada SQL maliciosa rechazada: HTTP 401
 P07 OK | datos vacíos o incompletos: HTTP 401
-Resultado: 7 de 7 pruebas satisfactorias.
+P08 OK | bloqueo tras cinco fallos: HTTP 429, aun con la contraseña correcta
+P09 OK | datos sin sesión: HTTP 401
+P10 OK | datos por rol: Gerente recibe todo e Inventario solo existencias
+Resultado: 10 de 10 pruebas satisfactorias.
